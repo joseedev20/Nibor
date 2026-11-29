@@ -35,7 +35,12 @@ export function matchSubscription(subscriptions, movement) {
     let distance = 0
     if (Number.isFinite(expected) && expected > 0) {
       distance = Math.abs(amount - expected) / expected
-      if (distance > AMOUNT_TOLERANCE) continue
+      // Ingresos: un pago MAYOR del mismo pagador también es el fijo (p. ej.
+      // sueldo + prima juntos en diciembre); uno mucho MENOR no (una prima
+      // sola, intereses de cesantías) y queda como ingreso aparte.
+      const tooLow = amount < expected * (1 - AMOUNT_TOLERANCE)
+      const tooHigh = movement.tipo !== 'ingreso' && amount > expected * (1 + AMOUNT_TOLERANCE)
+      if (tooLow || tooHigh) continue
     }
     if (!best || distance < best.distance) best = { subscription, distance }
   }
