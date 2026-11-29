@@ -16,11 +16,32 @@ const TYPE_OPTIONS = [
 const STATUS_OPTIONS = [
   { id: 'todos', label: 'Todos' },
   { id: 'pendiente', label: 'Pendientes', singular: 'Pendiente' },
-  { id: 'progreso', label: 'En progreso', singular: 'En progreso' },
-  { id: 'pausado', label: 'Pausados', singular: 'Pausado' },
-  { id: 'completado', label: 'Completados', singular: 'Completado' },
-  { id: 'repasar', label: 'Repasar', singular: 'Repasar' },
+  { id: 'progreso', label: 'En curso', singular: 'En curso' },
+  { id: 'pausado', label: 'Pausados', singular: 'Pausado', legacy: true },
+  { id: 'completado', label: 'Terminados', singular: 'Terminado' },
+  { id: 'repasar', label: 'Repasar', singular: 'Repasar', legacy: true },
 ]
+
+// Estados que se eligen en el formulario; pausado/repasar solo se conservan
+// si un recurso viejo ya los tenía.
+const MAIN_STATUSES = ['pendiente', 'progreso', 'completado']
+
+function todayISO() {
+  const d = new Date()
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+// Fechas automáticas según el estado: empezar fija fecha_inicio, terminar
+// fija fecha_fin; volver atrás limpia lo que ya no aplica.
+function datesForStatus(estado, fechaInicio, fechaFin) {
+  const today = todayISO()
+  if (estado === 'pendiente') return { fecha_inicio: null, fecha_fin: null }
+  if (estado === 'completado') {
+    const fin = fechaFin || today
+    return { fecha_inicio: fechaInicio && fechaInicio <= fin ? fechaInicio : fin, fecha_fin: fin }
+  }
+  return { fecha_inicio: fechaInicio || today, fecha_fin: null }
+}
 
 const LANGUAGE_OPTIONS = [
   { id: 'todos', label: 'Todos' },
@@ -67,10 +88,18 @@ const typeOptions = computed(() => TYPE_OPTIONS.map((type) => ({
   ...type,
   count: type.id === 'todos' ? totalItems.value : Number(counts.value.by_tipo[type.id] ?? 0),
 })))
-const statusOptions = computed(() => STATUS_OPTIONS.map((status) => ({
-  ...status,
-  count: status.id === 'todos' ? totalItems.value : Number(counts.value.by_estado[status.id] ?? 0),
-})))
+const statusOptions = computed(() => STATUS_OPTIONS
+  .map((status) => ({
+    ...status,
+    count: status.id === 'todos' ? totalItems.value : Number(counts.value.by_estado[status.id] ?? 0),
+  }))
+  .filter((status) => !status.legacy || status.count > 0 || activeStatus.value === status.id))
+const formStatusOptions = computed(() => {
+  const ids = MAIN_STATUSES.includes(form.value.estado) ? MAIN_STATUSES : [...MAIN_STATUSES, form.value.estado]
+  return ids.map((id) => ({ id, label: STATUS_LABELS[id] ?? id }))
+})
+const detailsOpen = ref(false)
+const quickSavingId = ref(null)
 const languageOptions = computed(() => LANGUAGE_OPTIONS.map((language) => ({
   ...language,
   count: language.id === 'todos' ? totalItems.value : Number(counts.value.by_idioma?.[language.id] ?? 0),
@@ -181,12 +210,34 @@ function statusClass(status) {
   return STATUS_CLASSES[status] ?? 'bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300'
 }
 
-function progressTone(item) {
-  if (item.estado === 'completado') return 'bg-emerald-500'
-  if (item.estado === 'pausado') return 'bg-amber-500'
-  if (item.estado === 'repasar') return 'bg-violet-500'
-  if (item.estado === 'progreso') return 'bg-sky-500'
-  return 'bg-zinc-400'
+// Acción rápida de la fila: Empezar (pendiente → en curso) o Terminar.
+function quickAction(item) {
+  if (item.estado === 'completado') return null
+  if (item.estado === 'pendiente') return { estado: 'progreso', label: 'Empezar' }
+  return { estado: 'completado', label: 'Terminar' }
+}
+
+async function applyQuickAction(item) {
+  const action = quickAction(item)
+  if (!action || quickSavingId.value) return
+  quickSavingId.value = item.id
+  error.value = ''
+  try {
+    await fetchJson(`/api/knowledge/items/${item.id}`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        estado: action.estado,
+        progreso: action.estado === 'completado' ? 100 : 0,
+        ...datesForStatus(action.estado, item.fecha_inicio, item.fecha_fin),
+      }),
+    })
+    await loadItems()
+  } catch (err) {
+    error.value = err.message
+  } finally {
+    quickSavingId.value = null
+  }
 }
 
 function selectType(type) {
@@ -223,6 +274,7 @@ function stripRegisteredYearNote(notes) {
 function openNew() {
   editorError.value = ''
   form.value = emptyForm()
+  detailsOpen.value = false
   editorOpen.value = true
 }
 
@@ -242,6 +294,7 @@ function openEdit(item) {
     enlace: item.enlace ?? '',
     notas: stripRegisteredYearNote(item.notas),
   }
+  detailsOpen.value = Boolean(form.value.enlace || form.value.notas)
   editorOpen.value = true
 }
 
@@ -249,10 +302,6 @@ function closeEditor() {
   if (saving.value) return
   editorOpen.value = false
   editorError.value = ''
-}
-
-function syncProgressWithStatus() {
-  if (form.value.estado === 'completado') form.value.progreso = 100
 }
 
 async function saveItem() {
@@ -267,9 +316,8 @@ async function saveItem() {
     anio: Number(form.value.anio),
     area: languageLabel(form.value.idioma),
     autor: form.value.autor,
-    progreso: Number(form.value.progreso),
-    fecha_inicio: form.value.fecha_inicio || null,
-    fecha_fin: form.value.fecha_fin || null,
+    progreso: form.value.estado === 'completado' ? 100 : 0,
+    ...datesForStatus(form.value.estado, form.value.fecha_inicio, form.value.fecha_fin),
     enlace: form.value.enlace,
     notas: form.value.notas,
   }
@@ -334,7 +382,7 @@ onMounted(loadItems)
       <div class="rounded-lg border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
         <p class="text-xs font-medium uppercase text-zinc-500 dark:text-zinc-400">En aprendizaje</p>
         <p class="mt-2 text-2xl font-bold tabular-nums text-sky-700 dark:text-sky-400">{{ activeLearning }}</p>
-        <p class="mt-1 text-xs text-zinc-500 dark:text-zinc-400">en progreso o para repasar</p>
+        <p class="mt-1 text-xs text-zinc-500 dark:text-zinc-400">libros y cursos en curso</p>
       </div>
       <div class="rounded-lg border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
         <p class="text-xs font-medium uppercase text-zinc-500 dark:text-zinc-400">Español</p>
@@ -481,14 +529,16 @@ onMounted(loadItems)
       <div v-if="loading" class="p-8 text-center text-sm text-zinc-400">Cargando recursos...</div>
       <div v-else-if="!items.length" class="p-8 text-center text-sm text-zinc-400">Aún no hay recursos en esta vista.</div>
       <div v-else class="divide-y divide-zinc-100 dark:divide-zinc-800">
-        <button
+        <div
           v-for="item in items"
           :key="item.id"
-          type="button"
-          class="grid w-full gap-3 px-4 py-4 text-left transition hover:bg-zinc-50 dark:hover:bg-zinc-800/60 lg:grid-cols-[1fr_220px]"
+          role="button"
+          tabindex="0"
+          class="flex w-full cursor-pointer items-center gap-3 px-4 py-4 text-left transition hover:bg-zinc-50 dark:hover:bg-zinc-800/60"
           @click="openEdit(item)"
+          @keydown.enter="openEdit(item)"
         >
-          <span class="min-w-0">
+          <span class="min-w-0 flex-1">
             <span class="flex flex-wrap items-center gap-2">
               <span class="h-2 w-2 shrink-0 rounded-full" :class="typeColor(item.tipo)" />
               <span class="truncate text-sm font-semibold text-zinc-900 dark:text-zinc-100">{{ item.titulo }}</span>
@@ -497,26 +547,30 @@ onMounted(loadItems)
               </span>
             </span>
             <span class="mt-1 block truncate text-xs text-zinc-500 dark:text-zinc-400">
-              {{ typeLabel(item.tipo) }} · {{ languageLabel(item.idioma) }} · {{ yearLabel(item.anio) }}
+              {{ typeLabel(item.tipo) }} · {{ languageLabel(item.idioma) }}
               <span v-if="item.autor"> · {{ item.autor }}</span>
             </span>
-            <span v-if="item.notas" class="mt-1 block truncate text-xs text-zinc-400">{{ item.notas }}</span>
+            <span class="mt-1 block truncate text-xs text-zinc-400">
+              <span v-if="item.fecha_fin">Terminado el {{ formatDate(item.fecha_fin) }}</span>
+              <span v-else-if="item.fecha_inicio">Empezado el {{ formatDate(item.fecha_inicio) }}</span>
+              <span v-else>{{ yearLabel(item.anio) }}</span>
+            </span>
           </span>
 
-          <span class="min-w-0 lg:text-right">
-            <span class="flex items-center gap-2 lg:justify-end">
-              <span class="h-2 w-full max-w-36 overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800">
-                <span class="block h-full rounded-full" :class="progressTone(item)" :style="{ width: `${item.progreso ?? 0}%` }" />
-              </span>
-              <span class="w-10 shrink-0 text-right text-xs font-semibold tabular-nums text-zinc-600 dark:text-zinc-300">{{ item.progreso ?? 0 }}%</span>
-            </span>
-            <span class="mt-2 block truncate text-xs text-zinc-500 dark:text-zinc-400">
-              <span v-if="item.fecha_fin">Terminado: {{ formatDate(item.fecha_fin) }}</span>
-              <span v-else-if="item.fecha_inicio">Inicio: {{ formatDate(item.fecha_inicio) }}</span>
-              <span v-else>Actualizado: {{ formatDate(item.updated_at?.slice(0, 10)) }}</span>
-            </span>
-          </span>
-        </button>
+          <button
+            v-if="quickAction(item)"
+            type="button"
+            class="h-9 shrink-0 rounded-lg px-3 text-sm font-semibold transition disabled:opacity-60"
+            :class="quickAction(item).estado === 'completado'
+              ? 'bg-emerald-600 text-white hover:bg-emerald-500'
+              : 'border border-zinc-200 text-zinc-700 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800'"
+            :disabled="quickSavingId === item.id"
+            @click.stop="applyQuickAction(item)"
+          >
+            {{ quickSavingId === item.id ? '…' : quickAction(item).label }}
+          </button>
+          <span v-else class="shrink-0 text-lg text-emerald-600 dark:text-emerald-400" title="Terminado">✓</span>
+        </div>
       </div>
     </section>
 
@@ -527,11 +581,52 @@ onMounted(loadItems)
         </div>
 
         <form class="grid gap-4 p-5" @submit.prevent="saveItem">
-          <div class="grid gap-4 sm:grid-cols-[2fr_1fr]">
-            <label class="grid gap-1 text-sm">
-              <span class="font-medium text-zinc-700 dark:text-zinc-300">Título</span>
-              <input v-model="form.titulo" type="text" class="h-10 rounded-lg border border-zinc-200 bg-white px-3 text-zinc-900 outline-none focus:border-emerald-500 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100">
-            </label>
+          <label class="grid gap-1 text-sm">
+            <span class="font-medium text-zinc-700 dark:text-zinc-300">Título</span>
+            <input v-model="form.titulo" type="text" class="h-10 rounded-lg border border-zinc-200 bg-white px-3 text-zinc-900 outline-none focus:border-emerald-500 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100" placeholder="Nombre del libro o curso">
+          </label>
+
+          <div class="grid gap-1 text-sm">
+            <span class="font-medium text-zinc-700 dark:text-zinc-300">Idioma</span>
+            <div class="grid grid-cols-2 gap-2">
+              <button
+                v-for="lang in LANGUAGE_OPTIONS.filter((l) => l.id !== 'todos')"
+                :key="lang.id"
+                type="button"
+                class="h-10 rounded-lg border text-sm font-semibold transition"
+                :class="form.idioma === lang.id
+                  ? 'border-sky-600 bg-sky-600 text-white'
+                  : 'border-zinc-200 text-zinc-600 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800'"
+                @click="form.idioma = lang.id"
+              >
+                {{ lang.label }}
+              </button>
+            </div>
+          </div>
+
+          <div class="grid gap-1 text-sm">
+            <span class="font-medium text-zinc-700 dark:text-zinc-300">Estado</span>
+            <div class="grid gap-2" :class="formStatusOptions.length > 3 ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3'">
+              <button
+                v-for="status in formStatusOptions"
+                :key="status.id"
+                type="button"
+                class="h-10 rounded-lg border text-sm font-semibold transition"
+                :class="form.estado === status.id
+                  ? 'border-emerald-600 bg-emerald-600 text-white'
+                  : 'border-zinc-200 text-zinc-600 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800'"
+                @click="form.estado = status.id"
+              >
+                {{ status.label }}
+              </button>
+            </div>
+            <p v-if="form.fecha_inicio || form.fecha_fin" class="text-xs text-zinc-500 dark:text-zinc-400">
+              <span v-if="form.fecha_inicio">Empezado el {{ formatDate(form.fecha_inicio) }}</span>
+              <span v-if="form.fecha_fin"> · terminado el {{ formatDate(form.fecha_fin) }}</span>
+            </p>
+          </div>
+
+          <div class="grid gap-4 sm:grid-cols-[1fr_2fr]">
             <label class="grid gap-1 text-sm">
               <span class="font-medium text-zinc-700 dark:text-zinc-300">Tipo</span>
               <select v-model="form.tipo" class="h-10 rounded-lg border border-zinc-200 bg-white px-3 text-zinc-900 outline-none focus:border-emerald-500 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100">
@@ -544,69 +639,34 @@ onMounted(loadItems)
                 <option value="otro">Otro</option>
               </select>
             </label>
-          </div>
-
-          <div class="grid gap-4 sm:grid-cols-2">
             <label class="grid gap-1 text-sm">
-              <span class="font-medium text-zinc-700 dark:text-zinc-300">Estado</span>
-              <select v-model="form.estado" class="h-10 rounded-lg border border-zinc-200 bg-white px-3 text-zinc-900 outline-none focus:border-emerald-500 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100" @change="syncProgressWithStatus">
-                <option value="pendiente">Pendiente</option>
-                <option value="progreso">En progreso</option>
-                <option value="pausado">Pausado</option>
-                <option value="completado">Completado</option>
-                <option value="repasar">Repasar</option>
-              </select>
-            </label>
-            <label class="grid gap-1 text-sm">
-              <span class="font-medium text-zinc-700 dark:text-zinc-300">Idioma</span>
-              <select v-model="form.idioma" class="h-10 rounded-lg border border-zinc-200 bg-white px-3 text-zinc-900 outline-none focus:border-emerald-500 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100">
-                <option value="espanol">Español</option>
-                <option value="ingles">Inglés</option>
-              </select>
-            </label>
-          </div>
-
-          <div class="grid gap-4 sm:grid-cols-[2fr_1fr]">
-            <label class="grid gap-1 text-sm">
-              <span class="font-medium text-zinc-700 dark:text-zinc-300">Autor o fuente</span>
+              <span class="font-medium text-zinc-700 dark:text-zinc-300">Autor <span class="font-normal text-zinc-400">(opcional)</span></span>
               <input v-model="form.autor" type="text" class="h-10 rounded-lg border border-zinc-200 bg-white px-3 text-zinc-900 outline-none focus:border-emerald-500 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100" placeholder="Autor, plataforma, profesor...">
             </label>
+          </div>
+
+          <button type="button" class="justify-self-start text-sm font-medium text-zinc-500 hover:text-zinc-700 dark:text-zinc-400 dark:hover:text-zinc-200" @click="detailsOpen = !detailsOpen">
+            {{ detailsOpen ? '▾' : '▸' }} Más detalles (año, enlace, notas)
+          </button>
+
+          <template v-if="detailsOpen">
             <label class="grid gap-1 text-sm">
               <span class="font-medium text-zinc-700 dark:text-zinc-300">Año</span>
               <select v-model.number="form.anio" class="h-10 rounded-lg border border-zinc-200 bg-white px-3 text-zinc-900 outline-none focus:border-emerald-500 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100">
                 <option v-for="year in formYearOptions" :key="year.id" :value="Number(year.id)">{{ year.label }}</option>
               </select>
             </label>
-          </div>
 
-          <div class="grid gap-3 text-sm">
-            <div class="flex items-center justify-between gap-3">
-              <span class="font-medium text-zinc-700 dark:text-zinc-300">Progreso</span>
-              <input v-model.number="form.progreso" type="number" min="0" max="100" class="h-10 w-24 rounded-lg border border-zinc-200 bg-white px-3 text-right text-zinc-900 outline-none focus:border-emerald-500 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100">
-            </div>
-            <input v-model.number="form.progreso" type="range" min="0" max="100" class="w-full accent-emerald-600">
-          </div>
-
-          <div class="grid gap-4 sm:grid-cols-2">
             <label class="grid gap-1 text-sm">
-              <span class="font-medium text-zinc-700 dark:text-zinc-300">Fecha inicio</span>
-              <input v-model="form.fecha_inicio" type="date" class="h-10 rounded-lg border border-zinc-200 bg-white px-3 text-zinc-900 outline-none focus:border-emerald-500 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100">
+              <span class="font-medium text-zinc-700 dark:text-zinc-300">Enlace</span>
+              <input v-model="form.enlace" type="url" class="h-10 rounded-lg border border-zinc-200 bg-white px-3 text-zinc-900 outline-none focus:border-emerald-500 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100" placeholder="Drive, Kindle, YouTube, plataforma del curso...">
             </label>
+
             <label class="grid gap-1 text-sm">
-              <span class="font-medium text-zinc-700 dark:text-zinc-300">Fecha fin</span>
-              <input v-model="form.fecha_fin" type="date" class="h-10 rounded-lg border border-zinc-200 bg-white px-3 text-zinc-900 outline-none focus:border-emerald-500 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100">
+              <span class="font-medium text-zinc-700 dark:text-zinc-300">Notas</span>
+              <textarea v-model="form.notas" rows="3" class="rounded-lg border border-zinc-200 bg-white px-3 py-2 text-zinc-900 outline-none focus:border-emerald-500 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100" />
             </label>
-          </div>
-
-          <label class="grid gap-1 text-sm">
-            <span class="font-medium text-zinc-700 dark:text-zinc-300">Enlace</span>
-            <input v-model="form.enlace" type="url" class="h-10 rounded-lg border border-zinc-200 bg-white px-3 text-zinc-900 outline-none focus:border-emerald-500 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100" placeholder="Drive, Kindle, YouTube, plataforma del curso...">
-          </label>
-
-          <label class="grid gap-1 text-sm">
-            <span class="font-medium text-zinc-700 dark:text-zinc-300">Notas</span>
-            <textarea v-model="form.notas" rows="4" class="rounded-lg border border-zinc-200 bg-white px-3 py-2 text-zinc-900 outline-none focus:border-emerald-500 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100" />
-          </label>
+          </template>
 
           <div v-if="editorError" class="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700 dark:border-rose-900 dark:bg-rose-950 dark:text-rose-300">{{ editorError }}</div>
 
