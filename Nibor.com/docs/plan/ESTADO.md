@@ -53,6 +53,8 @@ Actualizado: 2026-10-20 -05:00
 
 ## Handoff actual
 
+- 2026-11-29: Cruce del extracto Nu (corte 28-nov-2026) contra D1: se agregaron 28 gastos faltantes en la tarjeta Nu (external_source=nu_extracto), ChatGPT oct/nov pasó de estimado al cobro real del extracto, y se borraron 2 pagos de tarjeta duplicados sin descripción (1-nov) que contaban como gasto. Respaldos en data/backups/. Nuevo server/merchantCategory.js: el atajo de gastos, para compras por mensaje sin categoría o con categoría genérica (Otros gastos/Transferencias), usa la categoría del último gasto en el mismo comercio (aprende de las correcciones del usuario; p. ej. Calypso → Mercado). Sin cambios de esquema ni rutas. parseColombianAmount ahora trata 3 dígitos tras el último separador como miles ($196,672 → 196672); corregidos 4 movimientos del atajo afectados (705, 713, 780, 796), respaldo en data/backups/montos-parser-2026-11-29.json. Tests en tests/widgetExpenses.test.js.
+
 - 2026-11-29: matchSubscription: para fijos de tipo ingreso ya no hay tope superior de monto (sueldo + prima en un solo pago sigue contando como el sueldo y evita que el cierre agregue el estimado); un ingreso menor al 65% del esperado (prima sola, intereses de cesantías) no se vincula. Gastos siguen con ±35%. Tests nuevos en tests/subscriptionMatch.test.js. Pendiente deploy.
 
 - 2026-11-29: Ingreso fijo Salario duplicado en nov-2026 (mensaje del banco + estimado) porque ese fijo no tenía palabras_clave. Se configuró su palabra clave (nombre del pagador en el mensaje) y el monto real, se borró el estimado de noviembre y se vincularon los mensajes de oct/nov. Barrido jul–nov con matchSubscription: sin más duplicados (Claro Hogar abr-2026 factura + ajuste es intencional).

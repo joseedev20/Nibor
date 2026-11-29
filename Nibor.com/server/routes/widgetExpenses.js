@@ -2,6 +2,7 @@ import { Hono } from 'hono'
 import { all, first, isUniqueError, isValidDate, readJson, run, toInteger, toNumber } from '../db.js'
 import { guarded, tokenFailure, withDbTimeout } from '../widgetKit.js'
 import { linkMovementIfMatches } from '../subscriptionMatch.js'
+import { GENERIC_EXPENSE_CATEGORIES, extractMerchant, learnCategoryForMerchant } from '../merchantCategory.js'
 
 const widgetExpenses = new Hono()
 const EXTERNAL_SOURCE = 'iphone_shortcut_expense'
@@ -184,14 +185,20 @@ function extractCardDigitsFromMensaje(mensaje) {
 // es el decimal; el otro (si aparece) es el separador de miles. Cubre
 // "654.139,00" (Bancolombia COP), "2,500.00" (Bancolombia $), "81.985,00"
 // (Nu $) y "100,00" (Nu sin signo) con la misma lógica.
-function parseColombianAmount(raw) {
+// Si tras el último signo vienen exactamente 3 dígitos, no es decimal sino
+// miles ("$196,672" = 196.672 pesos, "$30,000" = 30.000): Bancolombia a veces
+// manda el monto sin los ",00".
+export function parseColombianAmount(raw) {
   if (!raw) return null
   const str = raw.trim()
   const lastComma = str.lastIndexOf(',')
   const lastDot = str.lastIndexOf('.')
+  const lastSeparator = Math.max(lastComma, lastDot)
   let normalized
-  if (lastComma === -1 && lastDot === -1) {
+  if (lastSeparator === -1) {
     normalized = str
+  } else if (str.length - lastSeparator - 1 === 3) {
+    normalized = str.replace(/[.,]/g, '')
   } else if (lastComma > lastDot) {
     normalized = str.replace(/\./g, '').replace(',', '.')
   } else {
@@ -482,7 +489,23 @@ widgetExpenses.post('/', (c) => guarded(c, '/api/widget/expenses', async () => {
   }
 
   const expense = normalized.expense
-  const category = categoryResult.category
+  let category = categoryResult.category
+
+  // Compra por mensaje con categoría genérica (o sin categoría): si ya
+  // clasificaste antes ese comercio, se usa esa categoría. Una categoría
+  // específica mandada por el Atajo se respeta.
+  if (expense.tipo === 'gasto' && mensaje
+    && (!categoriaProvided || GENERIC_EXPENSE_CATEGORIES.includes(String(category.nombre).toLowerCase()))) {
+    try {
+      const learned = await withDbTimeout(
+        learnCategoryForMerchant(c.env.DB, extractMerchant(mensaje)),
+        'aprenderCategoriaComercio',
+      )
+      if (learned) category = learned
+    } catch (error) {
+      console.error('aprender categoria comercio:', error)
+    }
+  }
 
   // Tarjeta/cuenta: si el body manda card_id explícito se respeta (aunque no
   // exista, simplemente no queda ninguna vinculada); si no, se intenta
