@@ -23,7 +23,7 @@ Access valida cada solicitud antes de servir Vue o ejecutar la API. Una pantalla
    - Acción: `Allow`.
    - Include: `Emails` y cada correo exacto autorizado.
    - Require: `Login Methods` → `One-time PIN`.
-   - Duración de sesión: 1 semana.
+   - Duración de sesión: 1 mes (`730h`), pedido del usuario 2026-11-29.
 5. No usar `Include Everyone`, `Emails ending in` ni `Login Methods` como única condición.
 6. Crear/asociar el Custom Domain del Worker solamente después de guardar la política de Access.
 7. Verificar en una ventana privada:

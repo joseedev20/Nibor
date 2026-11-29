@@ -257,6 +257,109 @@ const areaOption = computed(() => ({
   })),
 }))
 
+// ── Carrusel de evolución ─────────────────────────────────────────────────
+// Slide 0 = total apilado; luego una slide por plataforma con cierres en el
+// año. Se deriva de platformList, así que una inversión nueva aparece sola.
+const slides = computed(() => [
+  { key: 'total', nombre: 'Total' },
+  ...platformList.value.map((p, i) => ({ key: p.platform_id, nombre: p.nombre, platform: p, colorIndex: i })),
+])
+const slideIndex = ref(0)
+const currentSlide = computed(() => slides.value[slideIndex.value] ?? slides.value[0])
+
+watch(slides, (list) => {
+  if (slideIndex.value >= list.length) slideIndex.value = 0
+})
+
+function goToSlide(index) {
+  const total = slides.value.length
+  slideIndex.value = ((index % total) + total) % total
+}
+
+// Swipe horizontal en móvil (ignora gestos mayormente verticales)
+let touchStart = null
+function onCarouselTouchStart(e) {
+  const t = e.touches[0]
+  touchStart = { x: t.clientX, y: t.clientY }
+}
+function onCarouselTouchEnd(e) {
+  if (!touchStart) return
+  const t = e.changedTouches[0]
+  const dx = t.clientX - touchStart.x
+  const dy = t.clientY - touchStart.y
+  touchStart = null
+  if (Math.abs(dx) < 50 || Math.abs(dx) < Math.abs(dy) * 1.5) return
+  goToSlide(slideIndex.value + (dx < 0 ? 1 : -1))
+}
+
+function onCarouselKey(e) {
+  if (e.key === 'ArrowRight') goToSlide(slideIndex.value + 1)
+  else if (e.key === 'ArrowLeft') goToSlide(slideIndex.value - 1)
+}
+
+// Datos de la plataforma visible: saldo y ganancia por mes (valores del backend)
+const platformMonths = computed(() => {
+  const p = currentSlide.value.platform
+  if (!p) return []
+  return serie.value.map((m) => m.plataformas.find((x) => x.platform_id === p.platform_id) ?? null)
+})
+
+const platformStats = computed(() => {
+  const months = platformMonths.value
+  const withData = months.map((d, i) => (d ? { ...d, mes: i + 1 } : null)).filter(Boolean)
+  if (!withData.length) return null
+  const first = withData[0]
+  const last = withData[withData.length - 1]
+  const inicio = Number(first.saldo_final ?? 0)
+  const actual = Number(last.saldo_final ?? 0)
+  return {
+    inicio,
+    inicioMes: monthName(first.mes),
+    actual,
+    actualMes: monthName(last.mes),
+    variacion: actual - inicio,
+    variacionPct: inicio > 0 ? (actual - inicio) / inicio : null,
+  }
+})
+
+const platformOption = computed(() => {
+  const slide = currentSlide.value
+  if (!slide.platform) return {}
+  const color = platformSeriesColor(slide.nombre, mode.value, slide.colorIndex)
+  const months = platformMonths.value
+  return {
+    tooltip: {
+      ...tooltipBase.value,
+      trigger: 'axis',
+      formatter: (params) => {
+        const idx = params[0]?.dataIndex ?? 0
+        const d = months[idx]
+        const header = `<div style="margin-bottom:4px;font-weight:600;">${params[0]?.axisValueLabel ?? ''}</div>`
+        if (!d) return `${header}<div>sin cierre</div>`
+        const g = Number(d.ganancia ?? 0)
+        const gColor = g >= 0 ? POSITIVE_COLOR[mode.value] : NEGATIVE_COLOR[mode.value]
+        return `${header}<div style="display:flex;justify-content:space-between;gap:16px;"><span>Saldo</span><span>${formatCOP(d.saldo_final)}</span></div>`
+          + `<div style="display:flex;justify-content:space-between;gap:16px;"><span>Ganancia del mes</span><span style="color:${gColor}">${formatCOP(g)}</span></div>`
+      },
+    },
+    grid: { left: 56, right: 16, top: 16, bottom: 28 },
+    xAxis: { type: 'category', boundaryGap: false, data: serie.value.map((m) => monthShort(m.mes)), ...baseAxis.value, splitLine: { show: false } },
+    yAxis: { type: 'value', scale: true, ...baseAxis.value, axisLine: { show: false }, axisLabel: { ...baseAxis.value.axisLabel, formatter: compactCOP } },
+    series: [{
+      name: slide.nombre,
+      type: 'line',
+      data: months.map((d) => d?.saldo_final ?? null),
+      color,
+      connectNulls: true,
+      smooth: 0.2,
+      lineStyle: { width: 2.5 },
+      areaStyle: { opacity: 0.18 },
+      symbol: 'circle',
+      symbolSize: 7,
+    }],
+  }
+})
+
 // Barras +/-: ganancia/pérdida mensual consolidada
 const barOption = computed(() => ({
   tooltip: {
@@ -478,10 +581,83 @@ onMounted(() => loadSummary({ allowJump: true }))
       </template>
 
       <!-- Evolución del patrimonio -->
-      <section class="mt-6 rounded-lg border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
-        <h2 class="text-sm font-semibold">Evolución del patrimonio · {{ selectedYear }}</h2>
-        <p class="text-xs text-zinc-500 dark:text-zinc-400">Saldo final por plataforma, apilado</p>
-        <VChart ref="areaChartRef" class="mt-3 w-full" style="height: 320px" :option="areaOption" autoresize />
+      <section
+        class="mt-6 rounded-lg border border-zinc-200 bg-white p-4 outline-none dark:border-zinc-800 dark:bg-zinc-900"
+        tabindex="0"
+        aria-roledescription="carrusel"
+        @keydown="onCarouselKey"
+        @touchstart.passive="onCarouselTouchStart"
+        @touchend="onCarouselTouchEnd"
+      >
+        <div class="flex items-start justify-between gap-3">
+          <div class="min-w-0">
+            <h2 class="text-sm font-semibold">
+              <template v-if="currentSlide.platform">{{ currentSlide.nombre }} · {{ selectedYear }}</template>
+              <template v-else>Evolución del patrimonio · {{ selectedYear }}</template>
+            </h2>
+            <p class="text-xs text-zinc-500 dark:text-zinc-400">
+              {{ currentSlide.platform ? 'Saldo final de cada mes' : 'Saldo final por plataforma, apilado' }}
+            </p>
+          </div>
+          <div class="flex shrink-0 items-center gap-1">
+            <span class="mr-1 text-xs tabular-nums text-zinc-400">{{ slideIndex + 1 }}/{{ slides.length }}</span>
+            <button type="button" class="h-8 w-8 rounded-lg border border-zinc-200 text-zinc-600 transition hover:bg-zinc-100 dark:border-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-800" title="Anterior" @click="goToSlide(slideIndex - 1)">‹</button>
+            <button type="button" class="h-8 w-8 rounded-lg border border-zinc-200 text-zinc-600 transition hover:bg-zinc-100 dark:border-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-800" title="Siguiente" @click="goToSlide(slideIndex + 1)">›</button>
+          </div>
+        </div>
+
+        <!-- Selector de plataforma (se genera solo desde los cierres del año) -->
+        <div class="mt-3 flex gap-1.5 overflow-x-auto pb-1">
+          <button
+            v-for="(s, i) in slides"
+            :key="s.key"
+            type="button"
+            class="flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition"
+            :class="i === slideIndex
+              ? 'border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-950'
+              : 'border-zinc-200 text-zinc-600 hover:bg-zinc-100 dark:border-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-800'"
+            @click="goToSlide(i)"
+          >
+            <span v-if="s.platform" class="h-2 w-2 rounded-full" :style="{ backgroundColor: platformSeriesColor(s.nombre, mode, s.colorIndex) }" />
+            {{ s.nombre }}
+          </button>
+        </div>
+
+        <VChart v-if="!currentSlide.platform" ref="areaChartRef" class="mt-3 w-full" style="height: 320px" :option="areaOption" autoresize />
+
+        <template v-else>
+          <div v-if="platformStats" class="mt-3 grid grid-cols-3 gap-2 text-xs">
+            <div class="rounded-lg bg-zinc-50 px-3 py-2 dark:bg-zinc-800/60">
+              <p class="text-zinc-500 dark:text-zinc-400">Inicio ({{ platformStats.inicioMes }})</p>
+              <p class="mt-0.5 text-sm font-semibold tabular-nums">{{ formatCOP(platformStats.inicio) }}</p>
+            </div>
+            <div class="rounded-lg bg-zinc-50 px-3 py-2 dark:bg-zinc-800/60">
+              <p class="text-zinc-500 dark:text-zinc-400">Último cierre ({{ platformStats.actualMes }})</p>
+              <p class="mt-0.5 text-sm font-semibold tabular-nums">{{ formatCOP(platformStats.actual) }}</p>
+            </div>
+            <div class="rounded-lg bg-zinc-50 px-3 py-2 dark:bg-zinc-800/60">
+              <p class="text-zinc-500 dark:text-zinc-400">Variación en el año</p>
+              <p class="mt-0.5 text-sm font-semibold tabular-nums" :class="platformStats.variacion >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-700 dark:text-rose-400'">
+                {{ platformStats.variacion >= 0 ? '+' : '−' }}{{ formatCOP(Math.abs(platformStats.variacion)).replace(/[()]/g, '') }}
+                <span v-if="platformStats.variacionPct !== null" class="font-normal">({{ formatPct(Math.abs(platformStats.variacionPct)) }})</span>
+              </p>
+            </div>
+          </div>
+          <VChart :key="currentSlide.key" class="mt-3 w-full" style="height: 260px" :option="platformOption" autoresize />
+          <p class="mt-1 text-[11px] text-zinc-400">La variación incluye aportes y retiros; la ganancia real de cada mes aparece al pasar el cursor.</p>
+        </template>
+
+        <div class="mt-2 flex justify-center gap-1.5">
+          <button
+            v-for="(s, i) in slides"
+            :key="`dot-${s.key}`"
+            type="button"
+            class="h-1.5 rounded-full transition-all"
+            :class="i === slideIndex ? 'w-5 bg-zinc-700 dark:bg-zinc-200' : 'w-1.5 bg-zinc-300 dark:bg-zinc-700'"
+            :aria-label="`Ver ${s.nombre}`"
+            @click="goToSlide(i)"
+          />
+        </div>
       </section>
 
       <div class="mt-6 grid gap-6 xl:grid-cols-[3fr_2fr]">
