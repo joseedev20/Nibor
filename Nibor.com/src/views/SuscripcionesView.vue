@@ -102,6 +102,7 @@ function emptyForm(tipo = 'gasto') {
     tipo,
     automatica: true,
     card_id: '',
+    palabras_clave: '',
   }
 }
 
@@ -202,6 +203,7 @@ function openEdit(subscription) {
     tipo: subscription.tipo ?? 'gasto',
     automatica: Number(subscription.automatica ?? 1) === 1,
     card_id: subscription.card_id ?? '',
+    palabras_clave: subscription.palabras_clave ?? '',
   }
   editorOpen.value = true
 }
@@ -303,6 +305,7 @@ async function saveSubscription() {
     tipo: form.value.tipo,
     automatica: form.value.automatica,
     card_id: form.value.card_id === '' ? null : Number(form.value.card_id),
+    palabras_clave: form.value.palabras_clave,
   }
 
   try {
@@ -689,6 +692,12 @@ onMounted(() => {
               </span>
             </label>
           </div>
+
+          <label class="grid gap-1 text-sm">
+            <span class="font-medium text-zinc-700 dark:text-zinc-300">Cómo aparece en el mensaje del banco</span>
+            <input v-model="form.palabras_clave" type="text" class="h-10 rounded-lg border border-zinc-200 bg-white px-3 text-zinc-900 outline-none focus:border-emerald-500 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100" placeholder="Ej: ANTHROPIC, COMCEL, ENEL (separadas por coma)">
+            <span class="text-xs text-zinc-400">Cuando llegue ese cobro, reemplaza al valor estimado del mes y no se duplica.</span>
+          </label>
 
           <div v-if="editorError" class="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700 dark:border-rose-900 dark:bg-rose-950 dark:text-rose-300">{{ editorError }}</div>
 

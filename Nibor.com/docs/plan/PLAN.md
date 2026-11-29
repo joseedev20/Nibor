@@ -147,7 +147,8 @@ platforms        (id, nombre, color, orden, activa, tipo 'inversion'|'fondo')
 snapshots        (id, platform_id, anio, mes, saldo_inicial, aporte, retiros, saldo_final)
                  -- UNIQUE(platform_id, anio, mes). saldo_final NULL = mes pendiente
 categories       (id, nombre, tipo 'gasto'|'ingreso', icono, color)
-movements        (id, fecha, tipo 'gasto'|'ingreso', categoria_id, descripcion, monto, subscription_id NULL, vehicle_id NULL, pet_id NULL, home_property_id NULL, external_source NULL, external_id NULL, card_id NULL, pago_tarjeta_id NULL)
+movements        (id, fecha, tipo 'gasto'|'ingreso', categoria_id, descripcion, monto, subscription_id NULL, vehicle_id NULL, pet_id NULL, home_property_id NULL, external_source NULL, external_id NULL, card_id NULL, pago_tarjeta_id NULL, es_estimado 0|1)
+                 -- es_estimado agregado en migración 0039: 1 = creado por aplicar fijos/cierre con monto estimado; se borra solo cuando llega el cobro real del mismo fijo en el mes
                  -- vehicle_id agregado en migración 0017 para gastos de vehículos integrados a finanzas
                  -- pet_id agregado en migración 0027 para gastos de mascotas integrados a finanzas
                  -- home_property_id agregado en migración 0032 para gastos/ingresos de propiedades de Casa
@@ -158,12 +159,13 @@ movements        (id, fecha, tipo 'gasto'|'ingreso', categoria_id, descripcion, 
                  -- tarjeta de crédito (card_id sigue siendo de dónde salió la plata). server/routes/summary.js
                  -- lo excluye de total_gastos/gastos_por_categoria para no duplicar lo ya contado al comprar;
                  -- server/routes/cards.js sí lo usa para calcular saldo_actual (deuda) de esa tarjeta
-subscriptions    (id, nombre, monto, moneda, monto_original, tasa_cambio, margen_tasa_pct, tasa_cambio_fecha, dia_cobro, categoria_id, activa, tipo 'gasto'|'ingreso', automatica, card_id)
+subscriptions    (id, nombre, monto, moneda, monto_original, tasa_cambio, margen_tasa_pct, tasa_cambio_fecha, dia_cobro, categoria_id, activa, tipo 'gasto'|'ingreso', automatica, card_id, palabras_clave NULL)
                  -- tipo agregado en migración 0002: recurrentes de ingreso (salario, arriendo recibido)
                  -- moneda/cambio agregados en migración 0006: monto queda como COP estimado
                  -- USD usa monto_original * TRM * (1 + margen_tasa_pct/100); al aplicar se usa TRM vigente si está disponible
                  -- automatica agregado en migración 0009: 1 = débito automático, 0 = pago manual con recordatorio
                  -- card_id agregado en migración 0010: enlaza un fijo de gasto con una tarjeta identificada por nombre
+                 -- palabras_clave agregado en migración 0039: textos del mensaje del banco (coma) que + monto (±35%) reconocen el cobro real del fijo; ver server/subscriptionMatch.js
 cards            (id, nombre, color, activa, tipo 'credito'|'debito'|'cuenta', entidad NULL, ultimos_digitos NULL, cupo NULL, saldo_inicial NULL, saldo_inicial_fecha NULL)
                  -- solo nombre identificador + entidad + últimos 4 dígitos + cupo; nunca el número completo,
                  -- vencimiento ni CVV. tipo/entidad/ultimos_digitos/cupo agregados en migración 0036: los

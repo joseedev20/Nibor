@@ -13,8 +13,21 @@ import {
   toInteger,
   toNumber,
 } from '../db.js'
+import { linkMovementIfMatches, prepareDropEstimatesStatement } from '../subscriptionMatch.js'
 
 const movements = new Hono()
+
+// Un gasto real de un fijo (vinculado a mano o reconocido por sus palabras
+// clave) reemplaza al estimado del mes: manda el pago confirmado.
+async function syncWithSubscription(db, movement) {
+  if (movement.pago_tarjeta_id) return
+  if (movement.subscription_id) {
+    const { start, end } = getMonthBounds(Number(movement.fecha.slice(0, 4)), Number(movement.fecha.slice(5, 7)))
+    await prepareDropEstimatesStatement(db, movement.subscription_id, start, end, movement.id).run()
+    return
+  }
+  await linkMovementIfMatches(db, movement)
+}
 const VALID_TYPES = new Set(['gasto', 'ingreso'])
 
 function buildMovementFilters(c) {
@@ -188,6 +201,7 @@ movements.post('/', async (c) => {
     movement.vehicle_id,
   )
 
+  await syncWithSubscription(c.env.DB, { ...movement, id: meta.last_row_id })
   return ok(c, await getMovementById(c.env.DB, meta.last_row_id), 201)
 })
 
@@ -231,6 +245,7 @@ movements.put('/:id', async (c) => {
     id,
   )
 
+  if (!current.es_estimado && movement.subscription_id) await syncWithSubscription(c.env.DB, { ...movement, id })
   return ok(c, await getMovementById(c.env.DB, id))
 })
 

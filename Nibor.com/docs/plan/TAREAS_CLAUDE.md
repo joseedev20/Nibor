@@ -51,6 +51,9 @@ Leer `PLAN.md`, `CONVENCIONES.md` y `ESTADO.md` antes de empezar.
   - 2026-07-04 13:21 Codex: sidebar móvil listo y probado en 390x844; sin overflow horizontal. Deploy prep listo con `README.md`, `[assets]` y `npm run deploy`.
   - 2026-07-12 12:13 Codex: revisión final cerrada. Las 15 rutas y la nueva 404 cargan sin errores de consola, `NaN` ni `#DIV/0!`; estados vacíos verificados; Dashboard/Inversiones/Hábitos/Notificaciones/Configuración/404 probados en 390x844 sin overflow. `App.vue` muestra aviso offline con reintento y el código existente presenta errores de API por vista.
 
+- [x] 6.x Deduplicar gastos fijos vs mensajes del banco (pedido del usuario 2026-11-29)
+  - 2026-11-29 Claude: migración 0039 (`subscriptions.palabras_clave`, `movements.es_estimado`) + `server/subscriptionMatch.js`. Cierre de mes y `POST /subscriptions/apply` vinculan primero los cobros reales del mes; el atajo de gastos y `POST /movements` vinculan al crear y borran el estimado. Sin rutas nuevas; `palabras_clave` es campo nuevo opcional en el body de subscriptions. Limpieza de datos remotos hecha con respaldo en `data/backups/movements-dedupe-2026-11-29.json`.
+
 ## Bloqueos
 
 (ninguno)

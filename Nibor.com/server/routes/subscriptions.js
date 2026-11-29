@@ -17,6 +17,7 @@ import {
   toNumber,
   toNullableNumber,
 } from '../db.js'
+import { linkMonthMatches } from '../subscriptionMatch.js'
 
 const subscriptions = new Hono()
 
@@ -28,7 +29,7 @@ async function getSubscriptionById(db, id) {
     db,
     `SELECT
        s.id, s.nombre, s.monto, s.moneda, s.monto_original, s.tasa_cambio, s.margen_tasa_pct, s.tasa_cambio_fecha,
-       s.dia_cobro, s.categoria_id, s.activa, s.tipo, s.automatica, s.card_id,
+       s.dia_cobro, s.categoria_id, s.activa, s.tipo, s.automatica, s.card_id, s.palabras_clave,
        c.nombre AS categoria_nombre, c.icono AS categoria_icono, c.color AS categoria_color,
        t.nombre AS card_nombre, t.color AS card_color
      FROM subscriptions s
@@ -76,6 +77,9 @@ function normalizeSubscription(body, current = {}) {
     tipo: body.tipo === undefined ? current.tipo ?? 'gasto' : String(body.tipo).trim(),
     automatica: body.automatica === undefined ? current.automatica ?? 1 : booleanToInt(body.automatica, current.automatica ?? 1),
     card_id: body.card_id === undefined ? current.card_id ?? null : toInteger(body.card_id, null),
+    palabras_clave: body.palabras_clave === undefined
+      ? current.palabras_clave ?? null
+      : String(body.palabras_clave ?? '').split(',').map((w) => w.trim()).filter(Boolean).join(', ') || null,
   }
 }
 
@@ -123,7 +127,7 @@ subscriptions.get('/', async (c) => {
     c.env.DB,
     `SELECT
        s.id, s.nombre, s.monto, s.moneda, s.monto_original, s.tasa_cambio, s.margen_tasa_pct, s.tasa_cambio_fecha,
-       s.dia_cobro, s.categoria_id, s.activa, s.tipo, s.automatica, s.card_id,
+       s.dia_cobro, s.categoria_id, s.activa, s.tipo, s.automatica, s.card_id, s.palabras_clave,
        c.nombre AS categoria_nombre, c.icono AS categoria_icono, c.color AS categoria_color,
        t.nombre AS card_nombre, t.color AS card_color
      FROM subscriptions s
@@ -260,8 +264,8 @@ subscriptions.post('/', async (c) => {
 
   const meta = await run(
     c.env.DB,
-    `INSERT INTO subscriptions (nombre, monto, moneda, monto_original, tasa_cambio, margen_tasa_pct, tasa_cambio_fecha, dia_cobro, categoria_id, activa, tipo, automatica, card_id)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO subscriptions (nombre, monto, moneda, monto_original, tasa_cambio, margen_tasa_pct, tasa_cambio_fecha, dia_cobro, categoria_id, activa, tipo, automatica, card_id, palabras_clave)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     subscription.nombre,
     subscription.monto,
     subscription.moneda,
@@ -275,6 +279,7 @@ subscriptions.post('/', async (c) => {
     subscription.tipo,
     subscription.automatica,
     subscription.card_id,
+    subscription.palabras_clave,
   )
 
   return ok(c, await getSubscriptionById(c.env.DB, meta.last_row_id), 201)
@@ -304,7 +309,7 @@ subscriptions.put('/:id', async (c) => {
     c.env.DB,
     `UPDATE subscriptions
      SET nombre = ?, monto = ?, moneda = ?, monto_original = ?, tasa_cambio = ?, margen_tasa_pct = ?, tasa_cambio_fecha = ?,
-         dia_cobro = ?, categoria_id = ?, activa = ?, tipo = ?, automatica = ?, card_id = ?
+         dia_cobro = ?, categoria_id = ?, activa = ?, tipo = ?, automatica = ?, card_id = ?, palabras_clave = ?
      WHERE id = ?`,
     subscription.nombre,
     subscription.monto,
@@ -319,6 +324,7 @@ subscriptions.put('/:id', async (c) => {
     subscription.tipo,
     subscription.automatica,
     subscription.card_id,
+    subscription.palabras_clave,
     id,
   )
 
@@ -343,6 +349,8 @@ subscriptions.post('/apply', async (c) => {
   const period = getPeriodFromSearch(c)
   if (period.error) return fail(c, period.error)
   if (!period.mes) return fail(c, 'El mes es obligatorio para aplicar suscripciones')
+
+  await linkMonthMatches(c.env.DB, period.anio, period.mes)
 
   const { start, end } = getMonthBounds(period.anio, period.mes)
   const activeSubscriptions = await all(

@@ -14,6 +14,7 @@ import {
   toNumber,
 } from '../db.js'
 import { buildSummaryData } from './summary.js'
+import { linkMonthMatches } from '../subscriptionMatch.js'
 
 const closeMonth = new Hono()
 const VALID_TYPES = new Set(['gasto', 'ingreso'])
@@ -177,6 +178,9 @@ closeMonth.post('/', async (c) => {
   ]
 
   if (body.aplicar_suscripciones === true) {
+    // Primero vincular cobros reales (mensajes del banco) a su fijo: así el
+    // aplicar no mete el estimado encima del pago confirmado.
+    await linkMonthMatches(c.env.DB, period.anio, period.mes)
     const subscriptions = await all(c.env.DB, 'SELECT moneda FROM subscriptions WHERE activa = 1')
     const usdRate = subscriptions.some((subscription) => subscription.moneda === 'USD')
       ? await fetchUsdCopRateSafe()

@@ -161,7 +161,7 @@ export function prepareApplySubscriptionsStatement(db, anio, mes, usdRate = null
   const normalizedUsdRate = Number.isFinite(Number(usdRate)) ? Number(usdRate) : null
 
   return db.prepare(
-    `INSERT INTO movements (fecha, tipo, categoria_id, descripcion, monto, subscription_id)
+    `INSERT INTO movements (fecha, tipo, categoria_id, descripcion, monto, subscription_id, es_estimado)
      SELECT
        printf('%04d-%02d-%02d', ?, ?, CASE WHEN dia_cobro > ? THEN ? ELSE dia_cobro END),
        s.tipo,
@@ -180,7 +180,8 @@ export function prepareApplySubscriptionsStatement(db, anio, mes, usdRate = null
          END,
          2
        ),
-       id
+       id,
+       1
      FROM subscriptions s
      WHERE activa = 1
        AND NOT EXISTS (

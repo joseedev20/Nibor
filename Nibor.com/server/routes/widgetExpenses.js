@@ -1,6 +1,7 @@
 import { Hono } from 'hono'
 import { all, first, isUniqueError, isValidDate, readJson, run, toInteger, toNumber } from '../db.js'
 import { guarded, tokenFailure, withDbTimeout } from '../widgetKit.js'
+import { linkMovementIfMatches } from '../subscriptionMatch.js'
 
 const widgetExpenses = new Hono()
 const EXTERNAL_SOURCE = 'iphone_shortcut_expense'
@@ -552,6 +553,23 @@ widgetExpenses.post('/', (c) => guarded(c, '/api/widget/expenses', async () => {
       )
     }
     return successResult(existing, true, Date.now() - dbStart)
+  }
+
+  // Si el mensaje es el cobro de un gasto fijo, se vincula y reemplaza al
+  // estimado del mes (manda el mensaje). Un fallo aquí no tumba el atajo.
+  try {
+    await withDbTimeout(
+      linkMovementIfMatches(c.env.DB, {
+        id: meta.last_row_id,
+        fecha: expense.fecha,
+        tipo: expense.tipo,
+        descripcion: expense.descripcion,
+        monto: expense.monto,
+      }),
+      'vincularGastoFijo',
+    )
+  } catch (error) {
+    console.error('vincular gasto fijo:', error)
   }
 
   const movement = await withDbTimeout(getExpenseById(c.env.DB, meta.last_row_id), 'leerGastoAtajo')
